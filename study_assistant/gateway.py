@@ -1,8 +1,9 @@
 import json
 import math
+from time import sleep
 from uuid import uuid4
 
-from .http import request_json
+from .http import ServiceError, request_json
 
 
 class Gateway:
@@ -15,12 +16,25 @@ class Gateway:
         headers = {}
         if self.settings.gateway_key:
             headers["Authorization"] = f"Bearer {self.settings.gateway_key}"
-        with trace.span(f"llm.{operation}") as traceparent:
-            body, response_headers = request_json(
-                self.settings.gateway_url + endpoint, service="LLM-шлюз", body={"model": model, **body},
-                headers={**headers, "traceparent": traceparent}, timeout=45,
-            )
-        usage = body.get("usage") or {}
+        payload = {"model": model, **body}
+        remaining_wait = 20
+        for retry_delay in (2, 4, None):
+            try:
+                with trace.span(f"llm.{operation}") as traceparent:
+                    response, response_headers = request_json(
+                        self.settings.gateway_url + endpoint, service="LLM-шлюз", body=payload,
+                        headers={**headers, "traceparent": traceparent}, timeout=45,
+                    )
+                break
+            except ServiceError as exc:
+                if exc.status != 429 or retry_delay is None:
+                    raise
+                wait = max(retry_delay, exc.retry_after)
+                if wait > remaining_wait:
+                    raise
+                sleep(wait)
+                remaining_wait -= wait
+        usage = response.get("usage") or {}
         cost = response_headers.get("x-litellm-response-cost")
         try:
             cost = float(cost)
@@ -29,10 +43,10 @@ class Gateway:
         except (TypeError, ValueError):
             cost = None
         self.store.record_usage(
-            trace.trace_id, operation, body.get("model") or model,
+            trace.trace_id, operation, response.get("model") or model,
             int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0), cost,
         )
-        return body
+        return response
 
     def chat(self, messages, tools, max_tokens, trace, operation="chat"):
         body = {"messages": messages, "max_tokens": max_tokens}

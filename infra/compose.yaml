@@ -21,12 +21,13 @@ services:
     ports:
       - "127.0.0.1:4000:4000"
     volumes:
-      - ./litellm.yaml:/app/config.yaml:ro
+      - ${STUDY_LITELLM_CONFIG:-./litellm.deepseek.yaml}:/app/config.yaml:ro
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set an sk-prefixed master key}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:-}
       DATABASE_URL: postgresql://litellm:${STUDY_PROXY_DB_PASSWORD}@db:5432/litellm
       STUDY_UPSTREAM_API_KEY: ${STUDY_UPSTREAM_API_KEY:?Set the provider key}
       STUDY_UPSTREAM_CHAT_MODEL: ${STUDY_UPSTREAM_CHAT_MODEL:?Set the provider and chat model}
-      STUDY_UPSTREAM_EMBEDDING_MODEL: ${STUDY_UPSTREAM_EMBEDDING_MODEL:?Set the provider and embedding model}
+      STUDY_UPSTREAM_EMBEDDING_MODEL: ${STUDY_UPSTREAM_EMBEDDING_MODEL:-}
 volumes:
   litellm-db:

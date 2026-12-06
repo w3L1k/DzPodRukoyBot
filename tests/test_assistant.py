@@ -1,19 +1,23 @@
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from datetime import datetime, timedelta
 from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
 
 from study_assistant.agent import Agent, Context
 from study_assistant.config import Settings
 from study_assistant.gateway import Gateway, MockGateway
-from study_assistant.http import ServiceError
+from study_assistant.http import ServiceError, request_json
 from study_assistant.integrations import configured_integrations
 from study_assistant.mcp import StdioMCP
 from study_assistant.storage import Store
@@ -139,6 +143,71 @@ class AssistantTest(unittest.TestCase):
         self.assertEqual(http.call_args_list[1].kwargs["body"]["messages"][-1]["tool_call_id"], "test-call")
         self.assertEqual(self.store.stats()["reported_cost_usd"], 0.002)
 
+    def test_gateway_retries_llm_only_after_tool_call(self):
+        headers = Message()
+        before_tool = {"choices": [{"message": {"role": "assistant", "tool_calls": [
+            {"id": "save", "type": "function", "function": {
+                "name": "add_homework", "arguments": '{"subject":"Математика","description":"ДЗ"}',
+            }},
+        ]}}]}
+        after_tool = {"choices": [{"message": {"role": "assistant", "content": "Готово"}}]}
+        gateway = Gateway(self.settings, self.store)
+        responses = [(before_tool, headers), ServiceError("LLM-шлюз", 429, 3), (after_tool, headers)]
+        with (
+            patch("study_assistant.gateway.request_json", side_effect=responses) as http,
+            patch("study_assistant.gateway.sleep") as wait,
+        ):
+            reply, _ = self.turn("Добавь ДЗ по математике", gateway=gateway)
+        self.assertEqual(reply, "Готово")
+        wait.assert_called_once_with(3)
+        self.assertEqual(len(self.store.list_homework()), 1)
+        self.assertEqual(http.call_args_list[1].kwargs["body"], http.call_args_list[2].kwargs["body"])
+
+    def test_gateway_preserves_long_retry_after(self):
+        headers = Message()
+        headers["Retry-After"] = "60"
+        error = HTTPError(self.settings.gateway_url, 429, "Too Many Requests", headers, BytesIO(b"{}"))
+        with patch("study_assistant.http.urlopen", side_effect=error):
+            with self.assertRaises(ServiceError) as raised:
+                request_json(self.settings.gateway_url, service="LLM-шлюз")
+        self.assertEqual(raised.exception.retry_after, 60)
+        gateway = Gateway(self.settings, self.store)
+        with (
+            patch("study_assistant.gateway.request_json", side_effect=raised.exception) as http,
+            patch("study_assistant.gateway.sleep") as wait,
+        ):
+            with self.assertRaises(ServiceError):
+                gateway.chat([{"role": "user", "content": "Привет"}], [], 100, self.trace())
+        http.assert_called_once()
+        wait.assert_not_called()
+
+    def test_github_results_remain_visible_when_gateway_stays_rate_limited(self):
+        gateway = Gateway(self.settings, self.store)
+        tools = self.make_tools(gateway)
+        server = StdioMCP("github", {
+            "command": sys.executable, "cwd": str(PROJECT),
+            "args": ["-m", "study_assistant.github_mcp", "--fixture"],
+        })
+        tools.servers = [server]
+        tools.discover()
+        before_tool = {"choices": [{"message": {"role": "assistant", "tool_calls": [
+            {"id": "issues", "type": "function", "function": {
+                "name": "mcp_github_list_issues", "arguments": '{"owner":"example","repo":"study"}',
+            }},
+        ]}}]}
+        responses = [(before_tool, Message())] + [ServiceError("LLM-шлюз", 429)] * 3
+        with (
+            patch("study_assistant.gateway.request_json", side_effect=responses),
+            patch("study_assistant.gateway.sleep"),
+            patch.object(server, "invoke", wraps=server.invoke) as invoke,
+        ):
+            reply, messages = Agent(self.store, gateway, tools, self.settings).respond("Покажи задачи", self.trace())
+        invoke.assert_called_once_with("list_issues", {"owner": "example", "repo": "study"})
+        self.assertIn("HTTP 429", reply)
+        self.assertIn("[#7](https://github.com/example/study/issues/7)", reply)
+        self.assertIn("Добавить отчёт", reply)
+        self.assertEqual(messages[-1]["content"], reply)
+
     def test_stdio_mcp_discovery_and_invoke(self):
         server = StdioMCP("github", {
             "command": sys.executable, "cwd": str(PROJECT),
@@ -148,6 +217,16 @@ class AssistantTest(unittest.TestCase):
         self.tools.discover()
         result = self.tool("mcp_github_list_issues", {"owner": "example", "repo": "study"})
         self.assertTrue(json.loads(result["content"][0]["text"])[0]["fixture"])
+
+    def test_direct_mcp_cli_works_without_assistant_server_or_gateway(self):
+        args = [sys.executable, "-m", "study_assistant", "mcp"]
+        env = dict(os.environ, STUDY_MCP_CONFIG=str(PROJECT / "examples" / "mcp.mock.json"),
+                   STUDY_GATEWAY_URL="http://127.0.0.1:1/v1")
+        catalog = subprocess.run(args, cwd=PROJECT, env=env, check=True, capture_output=True, text=True, timeout=10)
+        issues = subprocess.run([*args, "example/study"], cwd=PROJECT, env=env,
+                                check=True, capture_output=True, text=True, timeout=10)
+        self.assertIn("mcp_github_list_issues", catalog.stdout)
+        self.assertIn("https://github.com/example/study/issues/7", issues.stdout)
 
     def test_compaction_preserves_recent_and_source_turns(self):
         for i in range(10):

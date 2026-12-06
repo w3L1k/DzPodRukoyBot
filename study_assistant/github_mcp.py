@@ -22,6 +22,36 @@ ISSUES = {
 }
 
 
+def format_issue_result(result, *, markdown=True):
+    """Make a successful GitHub MCP result readable without another LLM call."""
+    if not isinstance(result, dict) or result.get("isError") or result.get("error"):
+        return ""
+    try:
+        issues = json.loads(result["content"][0]["text"])
+    except (ValueError, TypeError, KeyError, IndexError):
+        return ""
+    if not isinstance(issues, list):
+        return ""
+    if not issues:
+        return "GitHub вернул пустой список открытых задач."
+    lines = []
+    for issue in issues[:10]:
+        if not isinstance(issue, dict):
+            continue
+        number, title, url = issue.get("number"), issue.get("title"), issue.get("html_url")
+        if type(number) is not int or not isinstance(title, str) or not isinstance(url, str):
+            continue
+        if not re.fullmatch(r"https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/issues/[0-9]+", url):
+            continue
+        title = " ".join(title.split())[:240]
+        if markdown:
+            title = re.sub(r"([\\\[\]`*_~])", r"\\\1", title)
+            lines.append(f"- [#{number}]({url}) — {title}")
+        else:
+            lines.append(f"#{number}  {title}\n  {url}")
+    return "\n".join(lines)
+
+
 def list_issues(arguments, fixture):
     owner = arguments["owner"]
     repo = arguments["repo"]

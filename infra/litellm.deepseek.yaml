@@ -1,0 +1,12 @@
+model_list:
+  - model_name: study-chat
+    litellm_params:
+      model: os.environ/STUDY_UPSTREAM_CHAT_MODEL
+      api_key: os.environ/STUDY_UPSTREAM_API_KEY
+      reasoning_effort: "none"
+      timeout: 40
+router_settings:
+  num_retries: 0
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL

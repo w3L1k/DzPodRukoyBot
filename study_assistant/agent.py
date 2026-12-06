@@ -1,5 +1,6 @@
 import json
 
+from .github_mcp import format_issue_result
 from .http import ServiceError
 
 
@@ -90,6 +91,7 @@ class Agent:
         tools = self.tools.registry(trace)
         definitions = [tool.definition() for tool in tools.values()]
         current = [{"role": "user", "content": text}]
+        github_results = []
         system = {"role": "system", "content": self.tools.system()}
         prefix = self.context.prepare(system, current, definitions, trace)
         for _ in range(self.settings.max_steps):
@@ -111,6 +113,9 @@ class Agent:
                 if len(current) == 1:
                     raise
                 answer = f"Продолжение запроса прервалось. Уже выполненные действия сохранены. {exc}"
+                if isinstance(exc, ServiceError) and exc.status == 429 and github_results:
+                    answer = ("Шлюз ограничил запросы (HTTP 429). Уже полученные задачи GitHub\n\n"
+                              + "\n\n".join(dict.fromkeys(github_results)))
                 break
             if not calls:
                 answer = reply.get("content")
@@ -120,6 +125,10 @@ class Agent:
             current.append({"role": "assistant", "content": reply.get("content"), "tool_calls": calls})
             for call in calls:
                 result = self.call_tool(call["function"], tools, trace)
+                if call["function"]["name"] == "mcp_github_list_issues":
+                    formatted = format_issue_result(result)
+                    if formatted:
+                        github_results.append(formatted)
                 body = json_text(result)
                 limit = min(9000, max(700, (self.budget - estimate(definitions)) // len(calls)))
                 if len(body.encode("utf-8")) > limit:
