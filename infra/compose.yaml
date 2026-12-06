@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${STUDY_PROXY_DB_PASSWORD:?Set a URL-safe database password}
+    volumes:
+      - litellm-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  gateway:
+    image: ${STUDY_LITELLM_IMAGE:?Set a tested LiteLLM image tag}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./litellm.yaml:/app/config.yaml:ro
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set an sk-prefixed master key}
+      DATABASE_URL: postgresql://litellm:${STUDY_PROXY_DB_PASSWORD}@db:5432/litellm
+      STUDY_UPSTREAM_API_KEY: ${STUDY_UPSTREAM_API_KEY:?Set the provider key}
+      STUDY_UPSTREAM_CHAT_MODEL: ${STUDY_UPSTREAM_CHAT_MODEL:?Set the provider and chat model}
+      STUDY_UPSTREAM_EMBEDDING_MODEL: ${STUDY_UPSTREAM_EMBEDDING_MODEL:?Set the provider and embedding model}
+volumes:
+  litellm-db:

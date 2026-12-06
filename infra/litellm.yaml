@@ -1,0 +1,12 @@
+model_list:
+  - model_name: study-chat
+    litellm_params:
+      model: os.environ/STUDY_UPSTREAM_CHAT_MODEL
+      api_key: os.environ/STUDY_UPSTREAM_API_KEY
+  - model_name: study-embed
+    litellm_params:
+      model: os.environ/STUDY_UPSTREAM_EMBEDDING_MODEL
+      api_key: os.environ/STUDY_UPSTREAM_API_KEY
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL

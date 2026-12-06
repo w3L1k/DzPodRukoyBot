@@ -1,0 +1,6 @@
+# Optional. Core and mock mode run on the Python standard library.
+PyYAML>=6,<7
+markdown-it-py>=4,<5
+icalendar>=6,<8
+recurring-ical-events>=3,<4
+tzdata>=2025

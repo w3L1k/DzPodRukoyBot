@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "python3",
+      "args": ["-m", "study_assistant.github_mcp"],
+      "pass_env": ["STUDY_GITHUB_TOKEN"]
+    }
+  }
+}

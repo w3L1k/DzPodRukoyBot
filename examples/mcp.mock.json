@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "python3",
+      "args": ["-m", "study_assistant.github_mcp", "--fixture"]
+    }
+  }
+}
